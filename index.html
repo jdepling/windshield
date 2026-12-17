@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#14304a">
+<title>Windshield check</title>
+<style>
+  html,body{margin:0;min-height:100%}
+  body{font-family:system-ui,sans-serif;background:#14304a;color:#fff;transition:background .3s}
+  body.cover{background:#b8e2f7;color:#0d2538}
+  body.clear{background:#1f4d3a}
+  body.error{background:#5a3b12}
+  main{max-width:24rem;margin:0 auto;padding:12vh 1.5rem 2rem}
+  h1{font-size:3.4rem;line-height:1.05;margin:0 0 1rem}
+  p{font-size:1.15rem;line-height:1.5}
+  small{display:block;opacity:.8;margin-top:2rem}
+  button{font:inherit;font-weight:600;margin-top:1.5rem;width:100%;padding:1rem;border-radius:.75rem;border:2px solid currentColor;background:none;color:inherit}
+</style>
+</head>
+<body>
+<main>
+  <h1 id="answer" aria-live="polite">Checking…</h1>
+  <p id="why"></p>
+  <p id="numbers"></p>
+  <button id="again">Check again</button>
+  <small id="when"></small>
+</main>
+<script>
+const URL_ = "https://api.open-meteo.com/v1/forecast?latitude=43.49&longitude=-112.04"
+  + "&hourly=temperature_2m,dew_point_2m,precipitation,snowfall,weather_code"
+  + "&temperature_unit=fahrenheit&timezone=America%2FDenver&timeformat=unixtime&forecast_days=3";
+
+const $ = id => document.getElementById(id);
+const hourInIdaho = t => Number(new Intl.DateTimeFormat("en-US",
+  {timeZone:"America/Denver",hour:"numeric",hourCycle:"h23"}).format(t * 1000));
+
+function show(state, answer, why, numbers) {
+  document.body.className = state;
+  $("answer").textContent = answer;
+  $("why").textContent = why;
+  $("numbers").textContent = numbers || "";
+}
+
+async function check() {
+  show("", "Checking…", "");
+  $("when").textContent = "";
+  try {
+    const res = await fetch(URL_, {cache:"no-store"});
+    if (!res.ok) throw new Error();
+    const h = (await res.json()).hourly;
+    const now = Date.now() / 1000;
+    const reasons = new Set();
+    let low = Infinity, dew = 0, count = 0;
+
+    // From this hour through the next 9 a.m.
+    for (let i = 0; i < h.time.length; i++) {
+      if (h.time[i] < now - 3600) continue;
+      const t = h.temperature_2m[i], d = h.dew_point_2m[i], code = h.weather_code[i];
+      if (t == null || d == null) throw new Error();
+      count++;
+      if (t < low) { low = t; dew = d; }
+      if (h.snowfall[i] > 0 || [71,73,75,77,85,86].includes(code)) reasons.add("snow");
+      if ([56,57,66,67].includes(code) || (h.precipitation[i] > 0 && t <= 32)
+          && !h.snowfall[i]) reasons.add("freezing rain");
+      if (t <= 37 && d >= t - 10) reasons.add("frost");
+      if (hourInIdaho(h.time[i]) === 9 && h.time[i] > now) break;
+    }
+    if (!count) throw new Error();
+
+    const numbers = `Low ${Math.round(low)}°F, dew point then ${Math.round(dew)}°F.`;
+    if (reasons.size) {
+      show("cover", "Cover it", `Expect ${[...reasons].join(" and ")} before 9 a.m.`, numbers);
+    } else {
+      show("clear", "No need to cover", "No snow, freezing rain or frost expected before 9 a.m.", numbers);
+    }
+    $("when").textContent = "Checked " + new Date().toLocaleString([], {weekday:"short",hour:"numeric",minute:"2-digit"}) + " for 83402. Forecast from Open-Meteo.";
+  } catch (e) {
+    show("error", "Couldn’t check", "The forecast didn’t load. Check your connection and try again. If in doubt, cover it.");
+  }
+}
+
+$("again").addEventListener("click", check);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) check(); });
+check();
+</script>
+</body>
+</html>
